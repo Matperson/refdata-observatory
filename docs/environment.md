@@ -101,6 +101,7 @@ Décisions: [ADR 0002](adr/0002-continuous-integration.md).
 |---|---|
 | `quality` | hooks pre-commit, pyright, sqlfluff, tests unitaires avec couverture |
 | `integration` | PostgreSQL 18 + pgvector (`0.8.7-pg18`), amorçage, tests d'intégration |
+| `secrets` | **`secrets`** : analyse tout l'historique Git avec gitleaks (v8.30.0) et échoue si un secret est détecté. Le hook local ne contrôle que les changements indexés. |
 
 - Python: version de `.python-version` (3.14), dépendances de `uv.lock`
 - Mots de passe de la CI : factices, base éphémère. Aucun secret Github n'est utilisé.
