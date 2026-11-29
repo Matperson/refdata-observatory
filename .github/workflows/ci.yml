@@ -25,6 +25,10 @@ jobs:
         run: uv sync --locked
       - name: Hooks pre-commit (ruff, gitleaks, yaml, toml, fichiers)
         run: uv run pre-commit run --all-files
+        env:
+          # Le hook no-commit-to-branch ne s'applique qu'en local : la CI
+          # s'exécute aussi sur main (push), où il échouerait.
+          SKIP: no-commit-to-branch
       - name: Typage (pyright)
         run: uv run pyright
       - name: Lint SQL (sqlfluff)
