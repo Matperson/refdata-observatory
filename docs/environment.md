@@ -87,7 +87,12 @@ Les extensions sont créées par `infra/sql/bootstrap.sql` et vérifiées par `i
     just check       # lint, typage, tests unitaires
     just test-int    # tests d'intégration (base démarrée)
 
-## 6. Intégration continue
+## 6. Limites connues
+
+- **Une instance par machine.** Le conteneur (`refdata-db`) et le volume (`refdata_pgdata`) ont des noms fixes :
+  un second clone du dépôt réutilise la base du premier, et `just db-destroy` la supprime.
+
+## 7. Intégration continue
 
 La CI (Github Actions, `.github/workflows/ci.yml`) s'exécute à chaque pull request et chaque fusion dans `main`.
 Décisions: [ADR 0002](adr/0002-continuous-integration.md).
@@ -102,7 +107,7 @@ Décisions: [ADR 0002](adr/0002-continuous-integration.md).
 - Reproduire en local : `just check` (qualité), puis `just db-up` et `just test-int` (intégration).
 - `main` est protégée : pull request obligatoire, vérifications `quality` et `integration` exigées, fusion par squash, historique linéaire.
 
-## 7. Politique de versions
+## 8. Politique de versions
 
 - Les versions de l'image et de Python sont épinglées. Tout changement passe par une branche dédiée et un ADR.
 - L'intégration continue (GitHub Actions) utilise Docker avec la même image que le poste local.

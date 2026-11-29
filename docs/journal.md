@@ -307,3 +307,13 @@ pas un échec.
 **Précision** : le cas `1S0378331005` impose que la clé ne soit évaluée qu'en l'absence de toute autre raison d'échec, ce que l'ordre d'évaluation prévoyait.
 
 **Limites connues** : le préfixe n'est pas vérifié contre un référentiel (décision 3) ; `str.upper()` sur du non-ASCII n'est pas spécifié.
+
+## 2026-11-29 : validation sur clone neuf
+
+**Objectif** : vérifier qu'un clone suit le README et obtient un environnement fonctionnel.
+
+**Fait**
+- Clone neuf, README suivi à la lettre : `just install`, hooks, `just db-up`, `just db-check`, `just check` (171 tests), `just test-int` (5 tests).
+- Protections vérifiées : commit direct sur `main` refusé, message hors Conventional Commits refusé.
+
+**Constat** : le clone réutilise le conteneur et le volume du dépôt de travail (noms fixes). Documenté dans les limites connues de `docs/environment.md`.
