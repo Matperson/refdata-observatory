@@ -52,6 +52,7 @@ Les hooks ne lancent ni pyright, ni sqlfluff, ni pytest : ces contrôles sont da
 - uv, ruff et just sont à installer en dehors de Python.
 - Les hooks rallongent chaque commit de quelques secondes.
 - La version de ruff est épinglée à deux endroits (`uv.lock` et le `rev` de pre-commit) : elles doivent être mises à jour ensemble.
+- La version de gitleaks est épinglée à deux endroits (le `rev` du hook pre-commit et l'image du job `secrets` de la CI) : elles doivent être mises à jour ensemble.
 
 ## Références
 
