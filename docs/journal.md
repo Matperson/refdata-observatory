@@ -10,18 +10,18 @@
 ## 2026-11-27 : Validateur d'ISIN
 
 ### Décision 1 : contrat de la fonction
-**Questions**:
+**Questions** :
 - Aurai-je besoin de compter les ISIN invalides par raison ?
 - Une valeur invalide est-elle un cas normal de mon sujet, ou un cas exceptionnel qui justifie de lever une exception ?
 - Ai-je besoin à la fois d'un résultat détaillé et d'un simple oui/non pour les appelants qui ne veulent pas le détail ?
 
 **Options** :
+
 - A. Un booléen.
 - B. Une exception levée quand la valeur est invalide.
 - C. Un résultat détaillé (valide ou non, avec les raisons).
 
-**Critère**
-Le but du projet est de mesurer la qualité des données de référence financières publiques. L'option retenue doit permettre de :
+**Critère** : Le but du projet est de mesurer la qualité des données de référence financières publiques. L'option retenue doit permettre de :
 
 - fournir un décompte par type d'anomalie ;
 - comparer les mesures entre sources et dans le temps, ce qui impose des catégories de défauts identiques, stables et fermées d'une exécution à l'autre ;
@@ -253,8 +253,8 @@ pas un échec.
 | ISIN réel, DE | `DE000BAY0017` | oui | aucune | aucun | `DE000BAY0017` |
 | ISIN réel, FR | `FR0000120271` | oui | aucune | aucun | `FR0000120271` |
 | ISIN réel, AU | `AU0000XVGZA3` | oui | aucune | aucun | `AU0000XVGZA3` |
-| préfixe spécial XS | `<ISIN XS réel, à relever dans FIRDS>` | oui | aucune | aucun | identique |
-| préfixe spécial EU | `<ISIN EU réel, à relever dans FIRDS>` | oui | aucune | aucun | identique |
+| préfixe spécial XS | `XS2647979181` | oui | aucune | aucun | `XS2647979181` |
+| préfixe spécial EU | `EU000A3K4DS6` | oui | aucune | aucun | `EU000A3K4DS6` |
 | préfixe inventé de forme correcte | `ZZ0000000008` | oui | aucune | aucun | `ZZ0000000008` |
 | minuscules | `us0378331005` | oui | aucune | `case_corrected` | `US0378331005` |
 | casse mixte | `Us0378331005` | oui | aucune | `case_corrected` | `US0378331005` |
@@ -275,8 +275,35 @@ pas un échec.
 | préfixe contenant un chiffre | `1S0378331005` | non | `invalid_prefix_format` | aucun | `1S0378331005` |
 | cumul longueur et préfixe | `1S037833100` | non | `wrong_length`, `invalid_prefix_format` | aucun | `1S037833100` |
 
-### Tests de propriétés (valables pour toutes les entrées)
+### Tests transversaux
 
-- La valeur reçue du résultat est identique à l'entrée, sans aucune modification.
-- `valid` est vrai si et seulement si aucune raison d'échec n'est présente.
-- Le résultat est immuable : toute tentative de modification échoue.
+| Test | Propriété vérifiée |
+|---|---|
+| `test_normalization_is_idempotent` | Revalider `normalized` ne produit aucun avertissement et les mêmes échecs |
+| `test_any_other_check_digit_is_rejected` | Pour chaque ISIN réel, les neuf autres chiffres de contrôle sont refusés |
+| `test_non_ascii_characters_are_forbidden` | Chiffres pleine largeur, chiffres arabo-indiens et lettre accentuée donnent `forbidden_characters` |
+| `test_received_value_is_never_modified` | `received` reste identique à l'entrée |
+| `test_valid_is_true_only_without_failures` | `valid` vaut `True` si et seulement si `failures` est vide |
+| `test_boolean_helper_matches_detailed_result` | `is_valid_isin` et `validate_isin(...).valid` sont toujours d'accord |
+| `test_result_is_immutable` | Le résultat est un dataclass figé |
+| `test_enum_values_are_frozen` | Les valeurs textuelles des enums sont stables |
+
+### Règles de mise en œuvre
+
+- **Cumul des échecs.** La clé de contrôle n'est évaluée que si la longueur, les caractères et le préfixe sont valides. Contre-exemple : `1S0378331005` a une clé fausse, mais ne remonte que `invalid_prefix_format`.
+- **Préfixe.** Évalué seulement à partir de deux caractères : la chaîne vide et les espaces seuls ne remontent que `wrong_length`. Un seul caractère ne remonte également que `wrong_length`.
+- **Dernier caractère.** Un non-chiffre donne `invalid_check_digit` sans passer par Luhn : la somme pourrait sinon tomber par hasard sur un multiple de 10.
+- **ASCII strict.** Les caractères autorisés sont `A–Z` et `0–9` explicitement. `\d`, `\w`, `isdigit()` et `isalnum()` acceptent l'Unicode et sont exclus de la détection des caractères interdits.
+- **Limite connue.** `str.upper()` sur du non-ASCII peut changer la longueur. Le comportement n'est pas spécifié et n'est couvert par aucun cas.
+
+## 2026-11-29 : Validateur d'ISIN implémenté
+
+**Objectif** : faire passer au vert les tests écrits d'après les décisions du 2026-11-27.
+
+**Fait**
+- Module `refdata.identifiers` : `validate_isin`, `is_valid_isin`, `IsinValidation`, `IsinFailure`, `IsinWarning`.
+- 149 tests unitaires : 27 cas du tableau × 5 tests, 9 ISIN réels pour la clé, 3 cas Unicode, 2 tests de structure.
+
+**Précision** : le cas `1S0378331005` impose que la clé ne soit évaluée qu'en l'absence de toute autre raison d'échec, ce que l'ordre d'évaluation prévoyait.
+
+**Limites connues** : le préfixe n'est pas vérifié contre un référentiel (décision 3) ; `str.upper()` sur du non-ASCII n'est pas spécifié.
