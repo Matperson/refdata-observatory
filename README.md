@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Matperson/refdata-observatory/actions/workflows/ci.yml/badge.svg)](https://github.com/Matperson/refdata-observatory/actions/workflows/ci.yml)
 
-Observatoire de la qualité des données de référence financières publiques : collecte, rapprochement et contrôle de lacohérence entre sources ouvertes.
+Observatoire de la qualité des données de référence financières publiques : collecte, rapprochement et contrôle de la cohérence entre sources ouvertes.
 
 ## Objectif
 
@@ -16,26 +16,29 @@ complétude, cohérence entre sources, évolution dans le temps.
 | ESMA FIRDS | référentiel des instruments financiers |
 | GLEIF | identifiants d'entités juridiques (LEI) |
 | OpenFIGI | identifiants d'instruments (FIGI) |
-| BCE | données de référence publiées par la Banue centrale européenne |
+| BCE | données de référence publiées par la Banque centrale européenne |
 
 Toutes les données utilisées sont publiques.
 
 ## État du projet
 
 Socle technique en place : outillage Python, intégration continue, base PostgreSQL et
-tests d'intégration. L'ingestion des sources est la prochaine étape.
+tests d'intégration. Le validateur d'ISIN (ISO 6166) est implémenté et testé.
+L'ingestion des sources est la prochaine étape.
 
 ## Structure du dépôt
 
-| Dossier | Rôle |
+| Chemin | Rôle |
 |---|---|
-| `src/refdata/` | code Python (réglages, accès à la base) |
+| `src/refdata/` | code Python (réglages, accès à la base, validation d'identifiants) |
 | `tests/` | tests unitaires et d'intégration |
 | `infra/` | conteneur PostgreSQL, scripts SQL d'amorçage |
 | `transform/` | transformations SQL |
 | `orchestration/` | exécution planifiée des chargements |
 | `analytics/` | analyses et restitutions |
 | `docs/` | environnement, décisions d'architecture (`docs/adr/`), journal |
+| `.github/` | workflows, modèle de PR |
+| `CONTRIBUTING.md` | guide de contribution |
 
 ## Base de données
 
@@ -45,6 +48,7 @@ PostgreSQL 18 avec pgvector, en conteneur Podman (rootless).
 Détails et versions testées : [docs/environment.md](docs/environment.md).
 
 **Démarrage**
+
 ```bash
 cp .env.example .env     # puis remplir les mots de passe
 just install
@@ -59,6 +63,7 @@ Pour générer un mot de passe sans caractère problématique : `openssl rand -h
   (`raw`, `staging`, `core`, `marts`, `ops`).
 
 **Commandes utiles**
+
 | Commande | Effet |
 |---|---|
 | `just db-check` | vérifie extensions, rôles et schémas |
@@ -79,14 +84,13 @@ Choix de conception : [ADR 0001](docs/adr/0001-postgresql-extensions-roles-schem
 | `just test` | tests unitaires |
 | `just test-int` | tests d'intégration (base démarrée) |
 
+Après `just install`, installez aussi les hooks Git : voir [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Contribuer
 
-1. Créer une branche : `git switch -c task/<sujet>`.
-2. Commits au format [Conventional Commits](https://www.conventionalcommits.org) ; les hooks
-   pre-commit (`uv run pre-commit install`) vérifient le format et la qualité.
-3. Ouvrir une pull request vers `main`. Son titre suit Conventional Commits : il devient le
-   message du commit après fusion par squash.
-4. Fusionner quand les vérifications `quality` et `integration` sont vertes.
+Le flux de travail (branches, messages de commit, pull requests, contrôles
+avant fusion) est décrit dans [`CONTRIBUTING.md`](CONTRIBUTING.md). Les choix
+d'outillage sont justifiés dans [l'ADR 0003](docs/adr/0003-development-tooling.md).
 
 ## Licence
 
