@@ -43,4 +43,4 @@ markers = [
 "unit: tests rapides sans réseau ni base",
 "integration: tests avec la base PostgreSQL",
 ]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers --tb=short"
