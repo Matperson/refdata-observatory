@@ -1,0 +1,9 @@
+# Modèle de contrat de données (Open Data Contract Standard).
+# Mode d'emploi : copier ce fichier vers contracts/<source>.yaml, puis compléter les champs CHANGER-*.
+# Référence : https://bitol-io.github.io/open-data-contract-standard/latest/
+apiVersion: v3.2.0          # version du standard, à ne changer que dans une PR dédiée
+kind: DataContract          # seule valeur valide
+id: CHANGER-ID              # identifiant stable du contrat, par exemple refdata-firds-instruments
+version: 0.1.0              # version du contrat (pas du standard)
+status: draft               # exemples : proposed, draft, active, deprecated, retired
+name: CHANGER-NOM           # nom lisible du contrat
