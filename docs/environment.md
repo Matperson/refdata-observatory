@@ -112,3 +112,12 @@ Décisions: [ADR 0002](adr/0002-continuous-integration.md).
 
 - Les versions de l'image et de Python sont épinglées. Tout changement passe par une branche dédiée et un ADR.
 - L'intégration continue (GitHub Actions) utilise Docker avec la même image que le poste local.
+
+## Données d'échantillon
+
+Décision : aucune donnée lourde dans Git.
+
+- Les échantillons des sources (FIRDS, GLEIF, OpenFIGI, BCE) vivent dans `data/samples/<source>/`, dossier ignoré par `.gitignore`.
+- On les retélécharge depuis la source publique ; les fichiers Parquet d'échantillonnage se régénèrent avec `scripts/firds_xml_to_parquet.py`.
+- Raisons : taille des fichiers, licences différentes selon les sources, reproductibilité (le dépôt doit rester léger et clonable).
+- Les requêtes de profilage, elles, sont versionnées dans `sql/profiling/<source>/`.
