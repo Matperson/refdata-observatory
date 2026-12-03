@@ -9,3 +9,6 @@ data/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Données d'échantillon : jamais dans Git
+data/samples/

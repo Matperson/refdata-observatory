@@ -62,3 +62,13 @@ db-shell:
 
 db-logs:
         podman logs --tail 50 refdata-db
+
+# Convertit un ZIP FIRDS en Parquet dans data/samples/firds/ (outil d'échantillonnage).
+# Exemple : just sample-firds data/samples/firds/FULINS_C_20261128_01of01.zip
+sample-firds zip:
+    uv run python scripts/firds_xml_to_parquet.py {{zip}}
+
+# Exécute un fichier SQL de profilage sur les échantillons.
+# Exemple : just profile sql/profiling/firds/01_profil_general.sql
+profile sqlfile:
+    uv run python scripts/run_sql.py {{sqlfile}}
