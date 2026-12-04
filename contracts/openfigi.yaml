@@ -1,0 +1,154 @@
+# Contrat de données : OpenFIGI, réponses de l'API de correspondance pour des ISIN de FIRDS.
+# Établi sur 2 000 ISIN interrogés le 2026-12-04. Ce n'est pas un fichier publié par la source : le
+# contrat décrit le fichier Parquet produit par scripts/openfigi_map.py (une ligne par couple ISIN, FIGI).
+# Chaque seuil est justifié par une mesure de docs/sources/openfigi.md (section « Problèmes documentés »).
+# Le nom physique (mapping) suppose une vue DuckDB sur data/samples/openfigi/mapping.parquet.
+apiVersion: v3.2.0
+kind: DataContract
+id: refdata.openfigi.mapping
+version: 0.1.0
+status: draft
+name: OpenFIGI - correspondance ISIN vers FIGI
+domain: refdata
+description:
+  purpose: Associer un ISIN à ses FIGI (lignes de cotation, FIGI composite, FIGI de classe d'actions).
+  limitations: >-
+    Population mesurée = 2 000 ISIN tirés de FIRDS, pas tout OpenFIGI. Un ISIN peut avoir de nombreux
+    FIGI (maximum 222) et 5,05 % des ISIN n'en ont aucun. La clé de jointure entre sources reste à
+    choisir. Les limites de débit de l'API (25 requêtes par minute sans clé, 250 avec clé) sont
+    des approximations publiées par OpenFIGI et peuvent changer.
+  usage: Jointure entre FIRDS et OpenFIGI, identification des lignes de cotation d'un titre.
+schema:
+  - name: openfigi_mapping
+    physicalName: mapping
+    physicalType: table
+    description: Une ligne par couple (ISIN, FIGI), ou une ligne sans FIGI pour un ISIN non reconnu.
+    quality:
+      - name: couple_isin_figi_unique
+        type: sql
+        dimension: uniqueness
+        severity: error
+        description: Lignes en trop pour un couple (ISIN, FIGI) répété. Mesuré = 0 sur 14 171 lignes avec FIGI. Seuil = 0.
+        query: >-
+          SELECT COUNT(*) - COUNT(DISTINCT (isin, figi)) FROM {object} WHERE figi IS NOT NULL
+        mustBe: 0
+      - name: isin_sans_figi
+        type: sql
+        dimension: completeness
+        severity: warning
+        description: >-
+          Part des ISIN interrogés qui n'ont aucun FIGI. Mesuré = 5,05 % (101 ISIN sur 2 000) ; seuil 8 %
+          (marge choisie pour un échantillon de cette taille, pas mesurée).
+        query: >-
+          SELECT 100.0 * COUNT(DISTINCT isin) FILTER (WHERE kind <> 'data') / COUNT(DISTINCT isin)
+          FROM {object}
+        mustBeLessThan: 8
+      - name: aucune_reponse_en_erreur
+        type: sql
+        dimension: conformity
+        severity: warning
+        description: Réponses de l'API au genre error (et non warning). Mesuré = 0. Seuil = 0.
+        query: >-
+          SELECT COUNT(*) FROM {object} WHERE kind = 'error'
+        mustBe: 0
+      - name: un_secteur_et_un_type_par_isin
+        type: sql
+        dimension: consistency
+        severity: warning
+        description: >-
+          ISIN dont les FIGI ont plusieurs secteurs de marché ou plusieurs types de titre regroupés.
+          Mesuré = 0 sur 1 899 ISIN. Seuil = 0.
+        query: >-
+          SELECT COUNT(*) FROM (
+            SELECT isin FROM {object} WHERE kind = 'data'
+            GROUP BY isin
+            HAVING COUNT(DISTINCT marketSector) > 1 OR COUNT(DISTINCT securityType2) > 1)
+        mustBe: 0
+      - name: figi_cle_de_controle
+        type: custom
+        dimension: conformity
+        severity: error
+        description: >-
+          Clé de contrôle des FIGI (« Modulus 10 Double Add Double », FAQ OpenFIGI). Mesuré = 0 invalide
+          sur 14 171 valeurs distinctes. Seuil = 0. Le calcul est fait par scripts/check_identifiers.py.
+        engine: refdata
+        implementation: >-
+          scripts/check_identifiers.py data/samples/openfigi/mapping.parquet --no-isin --no-lei
+          --figi-col figi
+    properties:
+      - name: isin
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: ISIN interrogé, repris de FIRDS (sa validité est contrôlée dans le contrat FIRDS).
+      - name: kind
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Genre de réponse pour cet ISIN = data (FIGI trouvés) ou warning (aucun FIGI). Aucun error observé.
+      - name: figi
+        logicalType: string
+        physicalType: VARCHAR
+        description: FIGI de la ligne de cotation, vide quand kind vaut warning.
+        quality:
+          - name: figi_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: >-
+              12 caractères, préfixe BB ou KK, 3e caractère G, positions 4 à 11 en chiffres ou consonnes,
+              12e caractère chiffre (FAQ OpenFIGI). Mesuré = 0 anomalie, préfixe BB seul observé.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE {property} IS NOT NULL
+                AND NOT regexp_full_match({property}, '^(BB|KK)G[0-9BCDFGHJ-NP-TV-Z]{8}[0-9]$')
+            mustBe: 0
+      - name: compositeFIGI
+        logicalType: string
+        physicalType: VARCHAR
+        description: FIGI composite. Vide dans 11,81 % des lignes avec FIGI (1 673 lignes), ne pas l'exiger.
+        quality:
+          - name: composite_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: Même forme qu'un FIGI quand il est renseigné. Mesuré = 0 anomalie.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE {property} IS NOT NULL
+                AND NOT regexp_full_match({property}, '^(BB|KK)G[0-9BCDFGHJ-NP-TV-Z]{8}[0-9]$')
+            mustBe: 0
+      - name: shareClassFIGI
+        logicalType: string
+        physicalType: VARCHAR
+        description: FIGI de classe d'actions. Vide dans 11,96 % des lignes avec FIGI (1 695 lignes), ne pas l'exiger.
+        quality:
+          - name: classe_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: Même forme qu'un FIGI quand il est renseigné. Mesuré = 0 anomalie.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE {property} IS NOT NULL
+                AND NOT regexp_full_match({property}, '^(BB|KK)G[0-9BCDFGHJ-NP-TV-Z]{8}[0-9]$')
+            mustBe: 0
+      - name: marketSector
+        logicalType: string
+        physicalType: VARCHAR
+        description: Secteur de marché. Valeurs observées = Equity, Corp, Pfd (liste complète non vérifiée).
+      - name: exchCode
+        logicalType: string
+        physicalType: VARCHAR
+        description: >-
+          Code de bourse propre à OpenFIGI (pas un MIC), mélange de codes courts et de libellés. Le texte NA
+          apparaît dans 5 lignes, sa signification n'est pas établie.
+      - name: metadata
+        logicalType: string
+        physicalType: VARCHAR
+        description: Jamais renseigné dans l'échantillon (100 % vide), à ne pas utiliser.
+      - name: requested_at
+        logicalType: timestamp
+        physicalType: VARCHAR
+        required: true
+        description: Horodatage UTC de la requête (texte ISO 8601). Les réponses de l'API évoluent dans le temps.
