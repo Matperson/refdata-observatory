@@ -1,12 +1,21 @@
-"""Vérifie la clé de contrôle des ISIN et des LEI d'un Parquet FIRDS.
+"""Vérifie les ISIN et les LEI d'un Parquet.
 
 ISIN : validation de `refdata.identifiers` (détail des échecs et des écarts de forme).
 LEI : contrôle local (longueur, caractères, clé modulo 97) ; à déplacer dans `src/refdata/`
 si un module LEI y est ajouté plus tard.
 
-Usage : uv run python scripts/check_identifiers.py data/samples/firds/FICHIER.parquet
+Usage :
+    uv run python scripts/check_identifiers.py data/samples/firds/FICHIER.parquet
+    uv run python scripts/check_identifiers.py data/samples/gleif/lei2.parquet \
+        --no-isin --lei-col LEI
+    uv run python scripts/check_identifiers.py data/samples/gleif/lei2.parquet \
+        --no-isin --lei-col LEI \
+        --where "Registration_RegistrationStatus NOT IN ('ANNULLED', 'DUPLICATE')"
+
+Par défaut, les colonnes sont celles de FIRDS (ISIN : FinInstrmGnlAttrbts_Id, LEI : Issr).
 """
 
+import argparse
 import sys
 from collections import Counter
 
@@ -14,21 +23,24 @@ import duckdb
 
 from refdata.identifiers import validate_isin
 
-ISIN_COL = "FinInstrmGnlAttrbts_Id"
-LEI_COL = "Issr"
+DEFAULT_ISIN_COL = "FinInstrmGnlAttrbts_Id"
+DEFAULT_LEI_COL = "Issr"
 EXEMPLES = 10
 
 
 def lei_ok(lei: str) -> bool:
-    """LEI : lettres -> nombres (A=10..Z=35), le tout modulo 97 doit valoir 1."""
-    if len(lei) != 20 or not lei.isalnum():
+    """LEI : 20 caractères A-Z/0-9, lettres -> nombres (A=10..Z=35), le tout modulo 97 == 1."""
+    if len(lei) != 20 or not lei.isascii() or not lei.isalnum() or lei != lei.upper():
         return False
     return int("".join(str(int(c, 36)) for c in lei)) % 97 == 1
 
 
-def distinct_values(con: duckdb.DuckDBPyConnection, path: str, col: str) -> list[str]:
+def distinct_values(
+    con: duckdb.DuckDBPyConnection, path: str, col: str, where: str | None = None
+) -> list[str]:
+    condition = f" AND ({where})" if where else ""
     rows = con.execute(
-        f"SELECT DISTINCT {col} FROM read_parquet(?) WHERE {col} IS NOT NULL", [path]
+        f'SELECT DISTINCT "{col}" FROM read_parquet(?) WHERE "{col}" IS NOT NULL{condition}', [path]
     ).fetchall()
     return [r[0] for r in rows]
 
@@ -60,13 +72,23 @@ def check_lei(values: list[str]) -> None:
 
 
 def main() -> int:
-    if not sys.argv[1:]:
-        print(__doc__)
-        return 1
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("parquet")
+    parser.add_argument("--isin-col", default=DEFAULT_ISIN_COL)
+    parser.add_argument("--lei-col", default=DEFAULT_LEI_COL)
+    parser.add_argument("--no-isin", action="store_true", help="ne pas contrôler les ISIN")
+    parser.add_argument("--no-lei", action="store_true", help="ne pas contrôler les LEI")
+    parser.add_argument(
+        "--where",
+        help="condition SQL pour restreindre les lignes (outil local, ne pas exposer à des tiers)",
+    )
+    args = parser.parse_args()
+
     con = duckdb.connect()
-    path = sys.argv[1]
-    check_isin(distinct_values(con, path, ISIN_COL))
-    check_lei(distinct_values(con, path, LEI_COL))
+    if not args.no_isin:
+        check_isin(distinct_values(con, args.parquet, args.isin_col, args.where))
+    if not args.no_lei:
+        check_lei(distinct_values(con, args.parquet, args.lei_col, args.where))
     return 0
 
 

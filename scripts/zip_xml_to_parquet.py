@@ -1,15 +1,20 @@
-"""Convertit un ZIP FIRDS (XML) en fichier Parquet, pour échantillonner et profiler avec DuckDB.
+"""Convertit un ZIP contenant un XML (FIRDS, GLEIF...) en Parquet, pour profiler avec DuckDB.
 
 Outil d'échantillonnage : il ne gère ni l'ingestion idempotente, ni le suivi des mises à jour,
-ni les fichiers delta (DLTINS) dont la structure diffère.
+ni les fichiers delta (DLTINS) dont la structure diffère. L'ingestion fait l'objet de la Partie 2.
 
 Usage :
-    uv run python scripts/firds_xml_to_parquet.py data/samples/firds/FULINS_C_20261128_01of01.zip
-    uv run python scripts/firds_xml_to_parquet.py FICHIER.zip --limit 5000 --out SORTIE.parquet
+    uv run python scripts/zip_xml_to_parquet.py data/samples/firds/FULINS_C_20261128_01of01.zip
+    uv run python scripts/zip_xml_to_parquet.py FICHIER.zip --limit 5000 --out SORTIE.parquet
+    uv run python scripts/zip_xml_to_parquet.py rr.zip \
+            --record-tag RelationshipRecord --out rr.parquet
 
 Principe : lecture en flux (xml.etree.ElementTree.iterparse) pour ne jamais charger tout le XML en
 mémoire ; un enregistrement par ligne dans un fichier JSON temporaire ; DuckDB convertit ensuite
-ce fichier en Parquet. Les noms de colonnes sont les chemins des balises, séparés par « _ »
+ce fichier en Parquet. Le fichier temporaire est écrit à côté de la sortie (option
+--tmp-dir) et
+non dans /tmp, qui peut être en mémoire. Les noms de colonnes sont les chemins des
+balises, séparés par « _ »
 (exemple : FinInstrmGnlAttrbts_Id).
 """
 
@@ -45,7 +50,7 @@ def flatten(record: ET.Element) -> dict:
             key = "_".join(path)
             out[key] = f"{out[key]}|{text}" if key in out else text
         for child in children:
-            walk(child, path + [local_name(child.tag)])
+            walk(child, [*path, local_name(child.tag)])
 
     for child in record:
         walk(child, [local_name(child.tag)])
@@ -59,10 +64,17 @@ def stream_records(zip_path: Path, record_tag: str, limit: int | None):
             raise SystemExit(f"Aucun fichier .xml dans {zip_path}")
         with zf.open(xml_names[0]) as fh:
             count = 0
-            for _, elem in ET.iterparse(fh, events=("end",)):
+            stack: list[ET.Element] = []
+            for event, elem in ET.iterparse(fh, events=("start", "end")):
+                if event == "start":
+                    stack.append(elem)
+                    continue
+                stack.pop()
                 if local_name(elem.tag) == record_tag:
                     yield flatten(elem)
                     elem.clear()
+                    if stack:
+                        stack[-1].remove(elem)  # libère la mémoire sur les très gros fichiers
                     count += 1
                     if limit and count >= limit:
                         return
@@ -80,12 +92,16 @@ def main() -> int:
     parser.add_argument(
         "--limit", type=int, help="nombre maximal d'enregistrements (défaut : tous)"
     )
+    parser.add_argument(
+        "--tmp-dir", type=Path, help="dossier du fichier temporaire (défaut : celui de la sortie)"
+    )
     args = parser.parse_args()
 
     out = args.out or args.zip_path.with_suffix(".parquet")
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory() as tmp:
+    tmp_parent = args.tmp_dir or out.parent
+    with tempfile.TemporaryDirectory(dir=tmp_parent) as tmp:
         ndjson = Path(tmp) / "records.ndjson"
         n = 0
         with ndjson.open("w", encoding="utf-8") as fh:
@@ -93,10 +109,8 @@ def main() -> int:
                 fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 n += 1
         if n == 0:
-            print(
-                f"Aucun enregistrement <{args.record_tag}> trouvé : vérifie --record-tag.",
-                file=sys.stderr,
-            )
+            msg = f"Aucun enregistrement <{args.record_tag}> trouvé : vérifie --record-tag."
+            print(msg, file=sys.stderr)
             return 1
         con = duckdb.connect()
         con.execute(
@@ -105,9 +119,8 @@ def main() -> int:
             [str(ndjson), str(out)],
         )
         cols = con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [str(out)]).description
-    print(
-        f"{n} enregistrements, {len(cols)} colonnes -> {out} ({out.stat().st_size / 1024:.0f} Ko)"
-    )
+    size_ko = out.stat().st_size / 1024
+    print(f"{n} enregistrements, {len(cols)} colonnes -> {out} ({size_ko:.0f} Ko)")
     return 0
 
 
