@@ -1,0 +1,253 @@
+# Contrat de données : GLEIF, fichiers concaténés (lei2, rr, repex) du 2026-12-03.
+# Un seul contrat à trois tables : une même source, une même licence (CC0), un même rythme de
+# publication, et des règles qui relient les tables entre elles (enfant et parent présents dans lei2).
+# Chaque seuil est justifié par une mesure de docs/sources/gleif.md (section « Problèmes documentés »).
+# Les noms physiques (lei2, rr, repex) supposent trois vues DuckDB sur les fichiers Parquet.
+apiVersion: v3.2.0
+kind: DataContract
+id: refdata.gleif.concatenated
+version: 0.1.0
+status: draft
+name: GLEIF - fichiers concaténés (niveau 1, relations, exceptions)
+domain: refdata
+description:
+  purpose: Entités juridiques identifiées par un LEI, liens de propriété et exceptions de déclaration (GLEIF).
+  limitations: >-
+    Établi sur les fichiers du 2026-12-03. Les périodes de relation (rr) sont aplaties et ne sont pas
+    alignées entre elles. Les colonnes à valeurs répétées (autres noms, événements) sont jointes par « | ».
+  usage: Identification des émetteurs par LEI et jointure avec FIRDS.
+schema:
+  - name: gleif_lei2
+    physicalName: lei2
+    physicalType: table
+    description: Une ligne par version d'enregistrement d'un LEI (niveau 1, qui est qui).
+    quality:
+      - name: lei_unique
+        type: sql
+        dimension: uniqueness
+        severity: warning
+        description: >-
+          Part des lignes en trop pour un LEI répété. Mesuré = 0,009 % (315 lignes en trop sur 3 516 006) ;
+          seuil 0,02 %. Les doublons observés sont des versions ISSUED et PENDING_ARCHIVAL.
+        query: >-
+          SELECT 100.0 * (COUNT(*) - COUNT(DISTINCT LEI)) / COUNT(*) FROM {object}
+        mustBeLessThan: 0.02
+      - name: lei_cle_de_controle
+        type: custom
+        dimension: conformity
+        severity: error
+        description: >-
+          Clé de contrôle modulo 97 des LEI dont l'enregistrement n'est ni ANNULLED ni DUPLICATE.
+          Mesuré = 0 invalide hors ANNULLED et DUPLICATE ; les 256 LEI invalides (0,0073 % des LEI
+          distincts) sont 255 ANNULLED et 1 DUPLICATE. Seuil = 0. Le calcul dépasse la capacité d'un
+          entier SQL : il est fait par scripts/check_identifiers.py.
+        engine: refdata
+        implementation: >-
+          scripts/check_identifiers.py data/samples/gleif/lei2.parquet --no-isin --lei-col LEI
+          --where "Registration_RegistrationStatus NOT IN ('ANNULLED', 'DUPLICATE')"
+      - name: statut_entite_renseigne
+        type: sql
+        dimension: completeness
+        severity: warning
+        description: Part des lignes dont le statut d'entité est le texte NULL (non applicable d'après GLEIF). Mesuré = 0,26 % (9 132 lignes) ; seuil 0,5 %.
+        query: >-
+          SELECT 100.0 * COUNT(*) FILTER (WHERE Entity_EntityStatus = 'NULL') / COUNT(*) FROM {object}
+        mustBeLessThan: 0.5
+      - name: date_creation_hors_valeurs_de_remplacement
+        type: sql
+        dimension: accuracy
+        severity: warning
+        description: >-
+          Part des dates de création égales aux valeurs de remplacement 1899-12-31 et 0001-01-02.
+          Mesuré = 0,27 % (9 649 lignes) ; seuil 0,5 %.
+        query: >-
+          SELECT 100.0 * COUNT(*) FILTER (WHERE TRY_CAST(Entity_EntityCreationDate AS DATE)
+                 IN (DATE '1899-12-31', DATE '0001-01-02')) / COUNT(*) FROM {object}
+        mustBeLessThan: 0.5
+      - name: renouvellement_issued_a_jour
+        type: sql
+        dimension: timeliness
+        severity: warning
+        description: >-
+          LEI ISSUED dont le renouvellement est dépassé de plus de 3 jours à la date d'exécution.
+          Mesuré = 0 : les 118 retards observés sont tous d'un jour (fichier du 2026-12-03).
+        query: >-
+          SELECT COUNT(*) FROM {object} WHERE Registration_RegistrationStatus = 'ISSUED'
+            AND TRY_CAST(Registration_NextRenewalDate AS DATE) < current_date - INTERVAL 3 DAY
+        mustBe: 0
+    properties:
+      - name: LEI
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Identifiant d'entité juridique (ISO 17442), 20 caractères.
+        quality:
+          - name: lei_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: 18 alphanumériques et 2 chiffres. Mesuré = 0 anomalie.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE {property} IS NULL OR NOT regexp_full_match({property}, '^[A-Z0-9]{18}[0-9]{2}$')
+            mustBe: 0
+      - name: Entity_EntityStatus
+        logicalType: string
+        physicalType: VARCHAR
+        description: Statut de l'entité = ACTIVE, INACTIVE ou le texte NULL (non applicable d'après GLEIF), jamais vide.
+      - name: Entity_LegalAddress_Country
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Pays de l'adresse légale, deux lettres.
+        quality:
+          - name: pays_forme
+            type: sql
+            dimension: conformity
+            severity: error
+            description: Deux lettres majuscules. Mesuré = 0 anomalie. Le code XK (47 lignes) n'est pas dans l'ISO 3166-1 officiel.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE {property} IS NULL OR NOT regexp_full_match({property}, '^[A-Z]{2}$')
+            mustBe: 0
+      - name: Registration_RegistrationStatus
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Statut de l'enregistrement du LEI (ISSUED, LAPSED, RETIRED, ...).
+      - name: Registration_NextRenewalDate
+        logicalType: timestamp
+        physicalType: VARCHAR
+        description: Date de prochain renouvellement (texte ISO 8601 dans la source).
+  - name: gleif_rr
+    physicalName: rr
+    physicalType: table
+    description: Une ligne par version d'une relation entre deux LEI (niveau 2, qui possède qui).
+    quality:
+      - name: relation_sans_copie_identique
+        type: sql
+        dimension: uniqueness
+        severity: error
+        description: >-
+          Groupes (enfant, parent, type) formés de lignes strictement identiques. Mesuré = 0 : les 2 994
+          groupes répétés diffèrent par le statut ou la période.
+        query: >-
+          SELECT COUNT(*) FROM (SELECT COUNT(DISTINCT t) AS nb FROM {object} t
+            GROUP BY t.Relationship_StartNode_NodeID, t.Relationship_EndNode_NodeID, t.Relationship_RelationshipType
+            HAVING COUNT(*) > 1 AND COUNT(DISTINCT t) = 1)
+        mustBe: 0
+      - name: enfant_different_du_parent
+        type: sql
+        dimension: consistency
+        severity: warning
+        description: >-
+          Part des relations où l'enfant est son propre parent, hors IS_FUND-MANAGED_BY (un fonds autogéré
+          peut être légitime). Mesuré = 0,23 % (1 547 lignes sur 681 387) ; seuil 0,3 %.
+        query: >-
+          SELECT 100.0 * COUNT(*) FILTER (WHERE Relationship_StartNode_NodeID = Relationship_EndNode_NodeID
+                 AND Relationship_RelationshipType <> 'IS_FUND-MANAGED_BY') / COUNT(*) FROM {object}
+        mustBeLessThan: 0.3
+      - name: enfant_present_dans_lei2
+        type: sql
+        dimension: consistency
+        severity: error
+        description: >-
+          Part des enfants distincts absents de lei2. Mesuré = 0,0003 % (1 sur 382 539) ; seuil 0,1 %.
+        query: >-
+          SELECT 100.0 * COUNT(DISTINCT Relationship_StartNode_NodeID)
+                 FILTER (WHERE Relationship_StartNode_NodeID NOT IN (SELECT LEI FROM lei2))
+                 / COUNT(DISTINCT Relationship_StartNode_NodeID) FROM {object}
+        mustBeLessThan: 0.1
+      - name: parent_present_dans_lei2
+        type: sql
+        dimension: consistency
+        severity: error
+        description: >-
+          Part des parents distincts absents de lei2. Mesuré = 0,083 % (85 sur 102 226) ; seuil 0,1 %.
+          Y figurent un LEI de test et un LEI formé de zéros.
+        query: >-
+          SELECT 100.0 * COUNT(DISTINCT Relationship_EndNode_NodeID)
+                 FILTER (WHERE Relationship_EndNode_NodeID NOT IN (SELECT LEI FROM lei2))
+                 / COUNT(DISTINCT Relationship_EndNode_NodeID) FROM {object}
+        mustBeLessThan: 0.1
+      - name: parent_cle_de_controle
+        type: custom
+        dimension: conformity
+        severity: warning
+        description: >-
+          Clé de contrôle modulo 97 du LEI parent. Mesuré = 11 invalides sur 102 226 (0,011 %) ; seuil 0,02 %.
+          Les LEI enfants : 0 invalide.
+        engine: refdata
+        implementation: scripts/check_identifiers.py --no-isin --lei-col Relationship_EndNode_NodeID
+    properties:
+      - name: Relationship_StartNode_NodeID
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: LEI de l'enfant (l'entité consolidée, gérée ou rattachée).
+      - name: Relationship_EndNode_NodeID
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: LEI du parent.
+      - name: Relationship_RelationshipType
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Type de relation (IS_DIRECTLY_CONSOLIDATED_BY, IS_ULTIMATELY_CONSOLIDATED_BY, IS_FUND-MANAGED_BY, ...).
+      - name: Relationship_RelationshipStatus
+        logicalType: string
+        physicalType: VARCHAR
+        description: Statut de la relation (ACTIVE, INACTIVE) ; vide pour les enregistrements annulés.
+  - name: gleif_repex
+    physicalName: repex
+    physicalType: table
+    description: Une ligne par exception de déclaration (pas de parent déclaré) pour un LEI.
+    quality:
+      - name: lei_present_dans_lei2
+        type: sql
+        dimension: consistency
+        severity: error
+        description: >-
+          Part des LEI distincts absents de lei2. Mesuré = 0,00003 % (1 sur 3 188 705) ; seuil 0,001 %.
+        query: >-
+          SELECT 100.0 * COUNT(DISTINCT LEI) FILTER (WHERE LEI NOT IN (SELECT LEI FROM lei2))
+                 / COUNT(DISTINCT LEI) FROM {object}
+        mustBeLessThan: 0.001
+      - name: lei_cle_de_controle
+        type: custom
+        dimension: conformity
+        severity: warning
+        description: >-
+          Clé de contrôle modulo 97. Mesuré = 47 invalides sur 3 188 705 (0,0015 %) ; seuil 0,005 %.
+        engine: refdata
+        implementation: scripts/check_identifiers.py --no-isin --lei-col LEI
+    properties:
+      - name: LEI
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: LEI de l'entité pour laquelle aucun parent n'est déclaré.
+        quality:
+          - name: lei_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: 18 alphanumériques et 2 chiffres. Mesuré = 0 anomalie.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE {property} IS NULL OR NOT regexp_full_match({property}, '^[A-Z0-9]{18}[0-9]{2}$')
+            mustBe: 0
+      - name: ExceptionCategory
+        logicalType: string
+        physicalType: VARCHAR
+        description: Catégorie d'exception (parent direct ou ultime).
+      - name: ExceptionReason
+        logicalType: string
+        physicalType: VARCHAR
+        description: Raison(s) de l'exception ; valeurs multiples jointes par « | ».
+slaProperties:
+  - property: frequency
+    value: 8
+    unit: h
+    description: Trois publications par jour (page de téléchargement GLEIF).
