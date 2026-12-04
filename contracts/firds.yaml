@@ -1,0 +1,167 @@
+# Contrat de données : ESMA FIRDS, fichiers complets d'actions (FULINS, catégorie CFI E).
+# Chaque seuil est justifié par une mesure de docs/sources/firds.md (section « Problèmes documentés »).
+apiVersion: v3.2.0
+kind: DataContract
+id: refdata.firds.instruments
+version: 0.1.0
+status: draft
+name: ESMA FIRDS - instruments (fichiers complets, actions)
+domain: refdata
+description:
+  purpose: Référentiel des instruments financiers négociés dans l'UE, publié par l'ESMA (MiFIR).
+  limitations: >-
+    Contrat établi sur l'échantillon FULINS_E du 2026-11-28 (738 071 lignes). Le nom d'instrument
+    n'est pas fiable (il diffère d'un lieu à l'autre pour 76,81 % des ISIN) ; ne pas l'utiliser pour
+    joindre ou dédoublonner. Les fichiers delta (DLTINS) et d'annulation (FULCAN) ne sont pas couverts.
+  usage: Profilage et rapprochement avec GLEIF (LEI de l'émetteur).
+schema:
+  - name: firds_instruments
+    physicalName: firds_instruments
+    physicalType: table
+    description: Un enregistrement par couple (ISIN, MIC).
+    quality:
+      - name: couple_isin_mic_unique
+        type: sql
+        dimension: uniqueness
+        severity: error
+        description: Le couple (ISIN, MIC) est unique (mesuré = 0 doublon sur 738 071 lignes).
+        query: >-
+          SELECT COUNT(*) FROM (SELECT 1 FROM {object}
+          GROUP BY FinInstrmGnlAttrbts_Id, TradgVnRltdAttrbts_Id HAVING COUNT(*) > 1)
+        mustBe: 0
+      - name: fin_negociation_apres_premiere_negociation
+        type: sql
+        dimension: consistency
+        severity: error
+        description: La fin de négociation n'est pas antérieure à la première négociation (mesuré = 0).
+        query: >-
+          SELECT COUNT(*) FROM {object}
+          WHERE TRY_CAST(TradgVnRltdAttrbts_TermntnDt AS DATE)
+              < TRY_CAST(TradgVnRltdAttrbts_FrstTradDt AS DATE)
+        mustBe: 0
+    properties:
+      - name: FinInstrmGnlAttrbts_Id
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 1
+        description: ISIN de l'instrument.
+        quality:
+          - name: isin_non_vide
+            type: library
+            metric: nullValues
+            dimension: completeness
+            severity: error
+            mustBe: 0
+          - name: isin_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: 12 caractères, deux lettres de pays puis 9 alphanumériques et un chiffre (mesuré = 0).
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE NOT regexp_full_match({property}, '^[A-Z]{2}[A-Z0-9]{9}[0-9]$')
+            mustBe: 0
+      - name: TradgVnRltdAttrbts_Id
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        primaryKey: true
+        primaryKeyPosition: 2
+        description: MIC du lieu de négociation.
+        quality:
+          - name: mic_non_vide
+            type: library
+            metric: nullValues
+            dimension: completeness
+            severity: error
+            mustBe: 0
+      - name: Issr
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: LEI de l'émetteur (clé de jointure avec GLEIF).
+        quality:
+          - name: lei_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: 20 caractères, 18 alphanumériques et 2 chiffres (mesuré = 0 vide, 0 hors motif).
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE {property} IS NULL OR NOT regexp_full_match({property}, '^[A-Z0-9]{18}[0-9]{2}$')
+            mustBe: 0
+      - name: FinInstrmGnlAttrbts_ClssfctnTp
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Code CFI (ISO 10962), 6 caractères.
+        quality:
+          - name: cfi_longueur
+            type: sql
+            dimension: conformity
+            severity: error
+            description: Le CFI fait 6 caractères (mesuré = 0 exception).
+            query: >-
+              SELECT COUNT(*) FROM {object} WHERE length({property}) <> 6
+            mustBe: 0
+      - name: FinInstrmGnlAttrbts_NtnlCcy
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Devise de notionnel (ISO 4217). XXX = « aucune devise » (valide).
+        quality:
+          - name: devise_iso_en_vigueur
+            type: sql
+            dimension: conformity
+            severity: warning
+            description: >-
+              Part des lignes dont la devise est retirée de l'ISO 4217 (SKK, HRK, DEM, BGN). Mesuré :
+              53 lignes sur 738 071 soit 0,007 % ; seuil 0,05 % pour laisser de la marge sans
+              masquer une dérive. XXX est accepté.
+            query: >-
+              SELECT 100.0 * COUNT(*) FILTER (WHERE {property} IN ('SKK', 'HRK', 'DEM', 'BGN')) / COUNT(*)
+              FROM {object}
+            mustBeLessThan: 0.05
+      - name: TradgVnRltdAttrbts_FrstTradDt
+        logicalType: timestamp
+        physicalType: VARCHAR
+        required: true
+        description: Date de première négociation (texte ISO 8601 dans la source).
+        quality:
+          - name: premiere_negociation_hors_bouchons
+            type: sql
+            dimension: accuracy
+            severity: warning
+            description: >-
+              Part des lignes à 9999-12-31 ou 1900-01-01 (valeurs de remplacement). Mesuré :
+              67 lignes sur 738 071 soit 0,009 % ; seuil 0,02 %. Les dates anciennes isolées
+              (1906, 1920...) sont de vraies dates et ne sont pas comptées.
+            query: >-
+              SELECT 100.0 * COUNT(*) FILTER (WHERE TRY_CAST({property} AS DATE)
+                  IN (DATE '9999-12-31', DATE '1900-01-01')) / COUNT(*)
+              FROM {object}
+            mustBeLessThan: 0.02
+      - name: TradgVnRltdAttrbts_TermntnDt
+        logicalType: timestamp
+        physicalType: VARCHAR
+        required: false
+        description: Date de fin de négociation. Renseignée pour 72,61 % des lignes, rarement échue (0,29 %).
+      - name: FinInstrmGnlAttrbts_FullNm
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Nom complet saisi par le lieu de négociation ; non fiable comme attribut d'instrument.
+        quality:
+          - name: nom_non_vide
+            type: library
+            metric: nullValues
+            dimension: completeness
+            severity: warning
+            mustBe: 0
+slaProperties:
+  - property: frequency
+    value: 1
+    unit: w
+    description: Fichier complet FULINS publié chaque semaine, le dimanche avant 09:00 CET (source ESMA).
