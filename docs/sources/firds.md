@@ -42,7 +42,7 @@
   - `FULINS_C_20261128_01of01` : 3,7 Mo compressé, non converti.
   - `DLTINS_20261130_01of01` : 30 Ko compressé, non converti.
 
-## Colonnes (aplaties par scripts/firds_xml_to_parquet.py ; 27 colonnes sur la partie 01, 25 sur la 02)
+## Colonnes (aplaties par scripts/zip_xml_to_parquet.py ; 27 colonnes sur la partie 01, 25 sur la 02)
 | Colonne | Signification | Rôle |
 |---|---|---|
 | FinInstrmGnlAttrbts_Id | ISIN de l'instrument | clé |
