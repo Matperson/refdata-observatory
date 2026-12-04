@@ -1,4 +1,4 @@
--- Profil général de FIRDS (fichier Parquet produit par scripts/firds_xml_to_parquet.py)
+-- Profil général de FIRDS (fichier Parquet produit par scripts/zip_xml_to_parquet.py)
 -- À lancer depuis la racine du dépôt : just profile sql/profiling/firds/01_profil_general.sql
 
 -- 1. Volume et clé (grain attendu : un instrument sur un lieu de négociation)
