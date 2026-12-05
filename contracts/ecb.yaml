@@ -1,0 +1,148 @@
+# Contrat de données : BCE, taux de change de référence de l'euro (historique complet, version CSV).
+# Établi sur les fichiers téléchargés le 2026-12-04 (dernier jour publié : 2026-12-03). Ce n'est pas un
+# fichier publié tel quel : le contrat décrit le Parquet long produit par scripts/ecb_to_parquet.py à
+# partir du CSV (une ligne par couple jour, devise ; le texte N/A est conservé).
+# Chaque seuil est justifié par une mesure de docs/sources/ecb.md (section « Problèmes documentés »).
+# Le nom physique (ecb_rates) suppose une vue DuckDB sur data/samples/ecb/csv_long.parquet.
+# Mention de réutilisation : Source: ECB statistics.
+apiVersion: v3.2.0
+kind: DataContract
+id: refdata.ecb.fx_reference_rates
+version: 0.1.0
+status: draft
+name: BCE - taux de change de référence de l'euro
+domain: refdata
+description:
+  purpose: Fournir le taux de référence journalier de l'euro contre 41 devises, de 1999 à aujourd'hui.
+  limitations: >-
+    Publiés à titre d'information seulement, l'usage pour des transactions est fortement déconseillé
+    par la BCE. Pas de taux les jours où TARGET est fermé (134 jours ouvrés sans taux sur 7 284). Douze
+    devises sur 41 n'ont plus de taux. Le taux est un texte, N/A quand il manque. Réutilisation libre à
+    condition de citer la source et de ne pas modifier les statistiques, sans garantie de continuité.
+  usage: Conversion de montants en euros à une date donnée, analyse historique des taux.
+schema:
+  - name: ecb_rates
+    physicalName: ecb_rates
+    physicalType: table
+    description: Une ligne par couple (jour, devise). rate_raw vaut N/A quand la BCE ne publie pas de taux.
+    quality:
+      - name: couple_date_devise_unique
+        type: sql
+        dimension: uniqueness
+        severity: error
+        description: Lignes en trop pour un couple (date, devise) répété. Mesuré = 0 sur 293 150 couples. Seuil = 0.
+        query: >-
+          SELECT COUNT(*) - COUNT(DISTINCT (date, currency)) FROM {object}
+        mustBe: 0
+      - name: dates_iso_et_ouvrees
+        type: sql
+        dimension: conformity
+        severity: error
+        description: >-
+          Dates illisibles ou tombant un samedi ou un dimanche. Mesuré = 0 sur 7 150 jours. Seuil = 0.
+        query: >-
+          SELECT COUNT(*) FROM {object}
+          WHERE TRY_CAST(date AS DATE) IS NULL OR isodow(CAST(date AS DATE)) >= 6
+        mustBe: 0
+      - name: taux_forme_et_signe
+        type: sql
+        dimension: accuracy
+        severity: error
+        description: >-
+          Taux (hors N/A) qui ne sont pas un nombre décimal positif écrit avec un point. Mesuré = 0 sur
+          222 398 taux (minimum 0,3883, maximum 1 912 400). Seuil = 0.
+        query: >-
+          SELECT COUNT(*) FROM {object}
+          WHERE rate_raw <> 'N/A'
+            AND (NOT regexp_full_match(rate_raw, '^[0-9]+(\.[0-9]+)?$') OR TRY_CAST(rate_raw AS DOUBLE) <= 0)
+        mustBe: 0
+      - name: jours_ouvres_sans_ligne
+        type: sql
+        dimension: completeness
+        severity: warning
+        description: >-
+          Part des jours ouvrés (lundi à vendredi) entre le premier et le dernier jour sans aucune ligne.
+          Mesuré = 1,84 % (134 sur 7 284), jours TARGET fermés. Seuil 3 % (marge choisie, pas mesurée).
+        query: >-
+          WITH bornes AS (
+            SELECT MIN(CAST(date AS DATE)) AS premier, MAX(CAST(date AS DATE)) AS dernier FROM {object}),
+          calendrier AS (
+            SELECT CAST(t.g AS DATE) AS d FROM bornes, generate_series(bornes.premier, bornes.dernier, INTERVAL 1 DAY) AS t(g)),
+          presents AS (SELECT DISTINCT CAST(date AS DATE) AS d FROM {object})
+          SELECT 100.0 * COUNT(*) FILTER (WHERE p.d IS NULL) / COUNT(*)
+          FROM calendrier c LEFT JOIN presents p USING (d)
+          WHERE isodow(c.d) <= 5
+        mustBeLessThan: 3
+      - name: variations_extremes
+        type: sql
+        dimension: accuracy
+        severity: warning
+        description: >-
+          Variations de plus de 50 % entre deux taux successifs d'une même devise. Mesuré = 2 (TRL en
+          2001-02-22 et ISK entre 2008-12-09 et 2018-02-01, à cause d'un trou). Seuil = 3 (mesure plus
+          un, choisi, pas mesuré) : un troisième cas est à regarder, pas à rejeter.
+        query: >-
+          WITH s AS (
+            SELECT currency, CAST(date AS DATE) AS d, TRY_CAST(rate_raw AS DOUBLE) AS r
+            FROM {object} WHERE rate_raw <> 'N/A'),
+          v AS (
+            SELECT r, LAG(r) OVER (PARTITION BY currency ORDER BY d) AS r_precedent FROM s)
+          SELECT COUNT(*) FROM v WHERE r_precedent > 0 AND abs(r / r_precedent - 1) > 0.5
+        mustBeLessThan: 3
+    properties:
+      - name: source
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Origine de la ligne = csv pour ce contrat (xml_hist et xml_daily existent pour les autres fichiers).
+      - name: date
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: Jour de publication, texte AAAA-MM-JJ tel qu'écrit dans la source. Aucun week-end, aucun doublon avec la devise.
+        quality:
+          - name: date_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: Forme AAAA-MM-JJ. Mesuré = 0 anomalie sur les trois sources.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE NOT regexp_full_match({property}, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            mustBe: 0
+      - name: currency
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: >-
+          Code de devise à trois lettres majuscules. 41 codes observés dont 12 sans taux au dernier jour.
+          Pas de ligne pour l'euro, monnaie de base.
+        quality:
+          - name: devise_motif
+            type: sql
+            dimension: conformity
+            severity: error
+            description: Trois lettres majuscules. Mesuré = 0 anomalie.
+            query: >-
+              SELECT COUNT(*) FROM {object}
+              WHERE NOT regexp_full_match({property}, '^[A-Z]{3}$')
+            mustBe: 0
+          - name: pas_de_ligne_pour_l_euro
+            type: sql
+            dimension: consistency
+            severity: warning
+            description: L'euro est la monnaie de base, sans taux contre lui-même. Mesuré = 0 ligne EUR. Seuil = 0.
+            query: >-
+              SELECT COUNT(*) FROM {object} WHERE {property} = 'EUR'
+            mustBe: 0
+      - name: rate_raw
+        logicalType: string
+        physicalType: VARCHAR
+        required: true
+        description: >-
+          Taux en unités de la devise pour un euro, texte tel qu'écrit. N/A (texte, pas un vrai vide) pour
+          24,14 % des lignes du CSV (70 752). Jusqu'à 6 décimales. À typer en DECIMAL en couche de travail.
+      - name: jour_n
+        logicalType: integer
+        physicalType: BIGINT
+        description: Rang du jour dans le fichier (1 = le plus récent). Technique, sans valeur métier.
