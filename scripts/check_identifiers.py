@@ -1,10 +1,6 @@
 """Vérifie les ISIN, les LEI et les FIGI d'un Parquet.
 
-ISIN : validation de `refdata.identifiers` (détail des échecs et des écarts de forme).
-LEI : contrôle local (longueur, caractères, clé modulo 97) ; à déplacer dans `src/refdata/`
-si un module LEI y est ajouté plus tard.
-FIGI : contrôle local (12 caractères, 3e caractère G, pas de voyelle en positions 4 à 11, clé
-« Modulus 10 Double Add Double » ; règles de la FAQ OpenFIGI), à déplacer de la même façon.
+Les trois contrôles viennent de `refdata.identifiers` (détail des échecs et des écarts de forme).
 
 Usage :
     uv run python scripts/check_identifiers.py data/samples/firds/FICHIER.parquet
@@ -23,44 +19,16 @@ Par défaut, les colonnes sont celles de FIRDS (ISIN : FinInstrmGnlAttrbts_Id, L
 import argparse
 import sys
 from collections import Counter
+from collections.abc import Callable
+from typing import Any
 
 import duckdb
 
-from refdata.identifiers import validate_isin
+from refdata.identifiers import validate_figi, validate_isin, validate_lei
 
 DEFAULT_ISIN_COL = "FinInstrmGnlAttrbts_Id"
 DEFAULT_LEI_COL = "Issr"
 EXEMPLES = 10
-VOWELS = set("AEIOU")
-
-
-def lei_ok(lei: str) -> bool:
-    """LEI : 20 caractères A-Z/0-9, lettres -> nombres (A=10..Z=35), le tout modulo 97 == 1."""
-    if len(lei) != 20 or not lei.isascii() or not lei.isalnum() or lei != lei.upper():
-        return False
-    return int("".join(str(int(c, 36)) for c in lei)) % 97 == 1
-
-
-def figi_failure(figi: str) -> str | None:
-    """Renvoie la raison de l'échec d'un FIGI, ou None s'il est valide."""
-    if len(figi) != 12:
-        return "longueur"
-    if not figi.isascii() or not figi.isalnum() or figi != figi.upper():
-        return "caractères"
-    if figi[2] != "G":
-        return "troisième caractère"
-    if any(c in VOWELS for c in figi[3:11]):
-        return "voyelle"
-    if not figi[11].isdigit():
-        return "clé non numérique"
-    total = 0
-    for position, char in enumerate(reversed(figi[:11]), start=1):
-        value = int(char, 36)  # A = 10, B = 11, ...
-        if position % 2 == 0:
-            value *= 2
-        total += sum(int(d) for d in str(value))
-    expected = (10 - total % 10) % 10
-    return None if expected == int(figi[11]) else "clé de contrôle"
 
 
 def distinct_values(
@@ -74,17 +42,17 @@ def distinct_values(
     return [r[0] for r in rows]
 
 
-def check_isin(values: list[str]) -> None:
+def _check(label: str, values: list[str], validate: Callable[[str], Any]) -> None:
     failures: Counter[str] = Counter()
     warnings: Counter[str] = Counter()
     invalid: list[str] = []
     for value in values:
-        result = validate_isin(value)
+        result = validate(value)
         warnings.update(w.value for w in result.warnings)
         if not result.valid:
             failures.update(f.value for f in result.failures)
             invalid.append(value)
-    print(f"ISIN : {len(values)} valeurs distinctes, {len(invalid)} invalides")
+    print(f"{label} : {len(values)} valeurs distinctes, {len(invalid)} invalides")
     for name, n in failures.most_common():
         print(f"  échec {name} : {n}")
     for name, n in warnings.most_common():
@@ -93,21 +61,16 @@ def check_isin(values: list[str]) -> None:
         print(f"  exemple invalide : {value!r}")
 
 
+def check_isin(values: list[str]) -> None:
+    _check("ISIN", values, validate_isin)
+
+
 def check_lei(values: list[str]) -> None:
-    invalid = [v for v in values if not lei_ok(v)]
-    print(f"LEI : {len(values)} valeurs distinctes, {len(invalid)} invalides")
-    for value in invalid[:EXEMPLES]:
-        print(f"  exemple invalide : {value!r}")
+    _check("LEI", values, validate_lei)
 
 
 def check_figi(values: list[str]) -> None:
-    failures = Counter(r for v in values if (r := figi_failure(v)))
-    print(f"FIGI : {len(values)} valeurs distinctes, {sum(failures.values())} invalides")
-    for name, n in failures.most_common():
-        print(f"  échec {name} : {n}")
-    shown = [v for v in values if figi_failure(v)][:EXEMPLES]
-    for value in shown:
-        print(f"  exemple invalide : {value!r}")
+    _check("FIGI", values, validate_figi)
 
 
 def main() -> int:
