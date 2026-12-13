@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "psycopg[binary]>=3.3.9",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
 ]
 
 [project.scripts]
@@ -27,7 +27,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
-    "sqlfluff>=4.5.0",
+    "sqlfluff>=4.6.0",
 ]
 
 [tool.ruff]
